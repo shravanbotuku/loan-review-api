@@ -1,0 +1,12 @@
+# Gitleaks picks this file up automatically. It keeps the default rules and adds one:
+# this public repo must never contain an AWS account ID.
+title = "loan-review-api-eks"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "aws-account-id"
+description = "AWS account ID (12 digits) in an ARN or an account-id setting"
+regex = '''(?i)(arn:aws[a-z-]*:[a-z0-9-]*:[a-z0-9-]*:\d{12}\b|account[_-]?id["']?\s*[:=]\s*["']?\d{12}\b)'''
+keywords = ["arn:aws", "account"]

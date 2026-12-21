@@ -1,5 +1,5 @@
 # Dependabot keeps pinned dependencies current. The service's own ecosystems
-# (npm or nuget, docker) are added together with the code that uses them.
+# (nuget and docker) are added below, together with the code that uses them.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -15,3 +15,24 @@ updates:
         patterns: ["*"]
     commit-message:
       prefix: ci
+  - package-ecosystem: nuget
+    directories:
+      - /src/Api
+      - /tests/Api.Tests
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      nuget:
+        patterns: ["*"]
+    commit-message:
+      prefix: build
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: build

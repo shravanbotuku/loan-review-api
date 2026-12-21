@@ -1,5 +1,4 @@
-# One maintainer owns everything; the CI and deploy paths are listed so they stay reviewed
+# One maintainer owns everything; the CI path is listed so it stays reviewed
 # if more owners join.
 *          @shravanbotuku
 /.github/  @shravanbotuku
-/deploy/   @shravanbotuku

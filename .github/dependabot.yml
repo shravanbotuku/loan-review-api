@@ -1,0 +1,17 @@
+# Dependabot keeps pinned dependencies current. The service's own ecosystems
+# (npm or nuget, docker) are added together with the code that uses them.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    # Wait a week after a release before proposing it, so a compromised
+    # release is more likely to be caught and pulled before we pin it.
+    cooldown:
+      default-days: 7
+    groups:
+      github-actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci

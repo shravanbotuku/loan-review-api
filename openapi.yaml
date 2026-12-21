@@ -1,0 +1,197 @@
+openapi: 3.0.3
+info:
+  title: loan-review api
+  version: "1.0.0"
+  description: >-
+    Staff review queue of the synthetic loan-review application, and the two endpoints that
+    loan-portal calls. All data is synthetic. Phase 1: data is in memory; there is no
+    authentication yet (network policy and the VPN are the only protection).
+    The staff ingress never routes /internal; those paths are reachable only inside the cluster.
+servers:
+  - url: http://api.loan-review.svc.cluster.local
+    description: In the cluster (between services)
+paths:
+  /internal/v1/applications:
+    post:
+      tags: [between-services]
+      summary: Submit an application (called by loan-portal applications-api)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/SubmitRequest"}
+      responses:
+        "202":
+          description: Accepted for review
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [applicationId]
+                properties:
+                  applicationId: {type: string, format: uuid}
+        "400": {description: Invalid input, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+        "503": {description: Review queue full, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+  /internal/v1/applications/{id}/status:
+    get:
+      tags: [between-services]
+      summary: Latest status (called by loan-portal status-api)
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      responses:
+        "200":
+          description: Status
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Status"}
+        "404": {description: Unknown application, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+  /v1/applications:
+    get:
+      tags: [staff]
+      summary: The review queue (oldest first)
+      parameters:
+        - name: status
+          in: query
+          description: Defaults to submitted, the applications waiting for a decision.
+          schema: {type: string, enum: [submitted, approved, rejected], default: submitted}
+      responses:
+        "200":
+          description: Applications
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: "#/components/schemas/Application"}
+        "400": {description: Unknown status, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+  /v1/applications/{id}:
+    get:
+      tags: [staff]
+      summary: One application
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      responses:
+        "200":
+          description: The application
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Application"}
+        "404": {description: Unknown application, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+  /v1/applications/{id}/decision:
+    post:
+      tags: [staff]
+      summary: Approve or reject, with a reason
+      description: >-
+        The decision is recorded in audit first (POST /v1/events). If audit cannot record it,
+        the decision is undone and the answer is 503, so every decision that stands has an audit record.
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/DecisionRequest"}
+      responses:
+        "200":
+          description: The decided application
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Application"}
+        "400": {description: Invalid input, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+        "404": {description: Unknown application, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+        "409": {description: Already decided, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+        "503": {description: Audit unavailable; nothing was changed, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+  /healthz:
+    get:
+      summary: Liveness
+      responses: {"200": {description: ok}}
+  /readyz:
+    get:
+      summary: Readiness (does not depend on other services)
+      responses: {"200": {description: ok}}
+  /metrics:
+    get:
+      summary: Prometheus text format
+      responses: {"200": {description: metrics}}
+
+# ---------------------------------------------------------------------------------------------
+# Calls this service MAKES (the other two services own these contracts; shown so all three agree).
+# Both calls: 2 second timeout per try, up to 2 retries on timeout, no answer or 5xx. Every call
+# carries the caller's X-Request-Id.
+x-outbound:
+  decision-engine:
+    "POST /v1/score": >-
+      Request {applicationId, amount, termMonths, purpose}; response {applicationId, score 0-100,
+      recommendation approve|reject|manual-review, reason}. Defined in the decision-engine repository's
+      openapi.yaml. If it does not answer, the application is still accepted, without a score.
+  audit:
+    "POST /v1/events": >-
+      Proposed here, for the audit service to match. See components.schemas.AuditEvent.
+      Any 2xx counts as recorded. Must be idempotent on eventId: a retry of the same eventId
+      must not create a second record (answer 200 with the stored event, or 201 the first time).
+
+components:
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+  schemas:
+    SubmitRequest:
+      type: object
+      required: [applicant, amount, termMonths, purpose]
+      properties:
+        applicant:
+          type: object
+          required: [name, email]
+          properties:
+            name: {type: string, maxLength: 200, description: Synthetic name}
+            email: {type: string, maxLength: 200, description: example.com addresses only}
+        amount: {type: integer, format: int64, minimum: 1, maximum: 1000000000, description: In cents}
+        termMonths: {type: integer, minimum: 1, maximum: 360}
+        purpose: {type: string, maxLength: 64}
+    Status:
+      type: object
+      required: [applicationId, status, decidedAt, reason]
+      properties:
+        applicationId: {type: string, format: uuid}
+        status: {type: string, enum: [submitted, approved, rejected]}
+        decidedAt: {type: string, format: date-time, nullable: true}
+        reason: {type: string, nullable: true}
+    Application:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        applicant: {type: object, properties: {name: {type: string}, email: {type: string}}}
+        amount: {type: integer, format: int64}
+        termMonths: {type: integer}
+        purpose: {type: string}
+        status: {type: string, enum: [submitted, approved, rejected]}
+        submittedAt: {type: string, format: date-time}
+        score: {type: integer, nullable: true, description: From decision-engine; null if it was not reachable}
+        recommendation: {type: string, nullable: true, description: "approve | reject | manual-review"}
+        decidedAt: {type: string, format: date-time, nullable: true}
+        reason: {type: string, nullable: true}
+        decidedBy: {type: string, nullable: true}
+    DecisionRequest:
+      type: object
+      required: [decision, reason, reviewer]
+      properties:
+        decision: {type: string, enum: [approved, rejected]}
+        reason: {type: string, maxLength: 500}
+        reviewer: {type: string, maxLength: 64, description: "Free text in phase 1: there is no staff login yet"}
+    AuditEvent:
+      type: object
+      description: Sent by api to audit, POST /v1/events.
+      required: [eventId, who, action, applicationId, at]
+      properties:
+        eventId: {type: string, format: uuid, description: Idempotency key, chosen by api}
+        who: {type: string, description: 'The reviewer, or "system" for a submission'}
+        action: {type: string, enum: [submitted, approved, rejected]}
+        applicationId: {type: string, format: uuid}
+        at: {type: string, format: date-time}
+        reason: {type: string, nullable: true, description: Present for approved and rejected}
+    Error:
+      type: object
+      properties:
+        error: {type: string}

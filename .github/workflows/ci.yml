@@ -1,0 +1,104 @@
+name: ci
+
+# Pull requests: test, build both images, scan. Nothing is pushed and there is no AWS login.
+# Main (push or manual run): the same checks, then push the image to ECR as git-<commit sha>.
+# The checks live in scripts/check.sh so both jobs run exactly the same thing.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# The default token is read-only. Only the release job adds id-token (see below).
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  # Replace an older run on a PR, but never cancel a run on main half way through a push.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  AWS_REGION: us-east-1
+  ECR_REPOSITORY: loan-review-api
+
+jobs:
+  # Runs for pull requests (and manual runs on other branches). Required check name: ci.
+  ci:
+    name: ci
+    if: github.ref != 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Test, build both platforms, scan
+        run: bash scripts/check.sh
+
+  # Runs only on main. The AWS role trusts only push and manual runs on refs/heads/main,
+  # so this job must not use a GitHub "environment:" (that changes the token subject).
+  release:
+    name: release
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      id-token: write # lets the job ask GitHub for the OIDC token that AWS checks
+      contents: read
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Test, build both platforms, scan
+        run: bash scripts/check.sh
+
+      - name: Log in to AWS (OIDC, no stored keys)
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ secrets.AWS_PUSH_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Log in to ECR
+        run: |
+          # The registry host contains the account ID. Read it from AWS now, mask the ID
+          # before anything else can print it, and keep the host only in this job's env.
+          endpoint=$(aws ecr get-authorization-token --query 'authorizationData[0].proxyEndpoint' --output text)
+          registry="${endpoint#https://}"
+          echo "::add-mask::${registry%%.*}"
+          echo "::add-mask::${registry}"
+          echo "REGISTRY=${registry}" >> "$GITHUB_ENV"
+          aws ecr get-login-password | docker login --username AWS --password-stdin "${registry}"
+
+      - name: Check whether this commit is already in ECR
+        id: tag
+        run: |
+          # Tags are immutable, so a second push of the same tag would fail. Look first.
+          if aws ecr describe-images --repository-name "$ECR_REPOSITORY" \
+               --image-ids "imageTag=git-${GITHUB_SHA}" > /dev/null 2> describe-error.txt; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "Image tag git-${GITHUB_SHA} already exists in ECR; nothing to push." >> "$GITHUB_STEP_SUMMARY"
+          elif grep -q ImageNotFoundException describe-error.txt; then
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          else
+            # Any other error (permissions, network) must fail the job, not look like "not found".
+            cat describe-error.txt
+            exit 1
+          fi
+
+      - name: Push the multi-platform image
+        if: steps.tag.outputs.exists == 'false'
+        run: |
+          # Same builder as the scan step, so the layers come from its cache.
+          docker buildx build --builder ci-builder \
+            --platform linux/amd64,linux/arm64 \
+            --provenance=false --sbom=false \
+            --push --metadata-file build-metadata.json \
+            -t "${REGISTRY}/${ECR_REPOSITORY}:git-${GITHUB_SHA}" .
+          # For a multi-platform push this is the digest of the image index.
+          digest=$(jq -r '."containerimage.digest"' build-metadata.json)
+          echo "Pushed image index digest: \`${digest}\`" >> "$GITHUB_STEP_SUMMARY"

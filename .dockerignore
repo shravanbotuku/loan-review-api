@@ -4,3 +4,5 @@
 .github/
 tests/
 *.md
+scan
+scripts

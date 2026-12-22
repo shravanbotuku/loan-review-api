@@ -102,6 +102,15 @@ carries a request id (`X-Request-Id` from the caller if it is safe, else a new o
 returned in the response). Names, emails and reasons are never logged. `/metrics` has request counts and
 duration sums per route, outbound call outcomes, and counts of submissions and decisions.
 
+## Build and release
+
+The workflow is [.github/workflows/ci.yml](.github/workflows/ci.yml); the shared checks are in [scripts/check.sh](scripts/check.sh) (needs Docker with buildx: `bash scripts/check.sh`).
+
+- **Pull request** (job `ci`): unit tests (`dotnet test`, run inside the .NET SDK image named in the `Dockerfile`, on a throw-away copy of the repo), then the image is built for `linux/amd64` and `linux/arm64` and each is scanned with Trivy; any HIGH or CRITICAL finding that has a fix available fails the job (findings with no fix yet are ignored). Nothing is pushed and the job never logs in to AWS.
+- **Main** (job `release`, on push or a manual run): the same checks, then a login to AWS with GitHub OIDC (no stored keys), and a push of one multi-platform image to the ECR repository `loan-review-api` in us-east-1. If the tag already exists in ECR the job stops without pushing. The job summary shows the digest of the pushed image index.
+- **Tag**: `git-<full commit sha>`, one per commit and nothing else (no `latest`). Tags are immutable in ECR.
+- **Not done yet**: image signing, an SBOM, and writing the digest into the deploy repository. The workflow has not run yet, so none of the above has been tried in CI.
+
 ## Known limits (phase 1)
 
 - Data is in memory: lost on restart, and each pod has its own copy (with two or more pods, a status can differ
@@ -112,4 +121,4 @@ duration sums per route, outbound call outcomes, and counts of submissions and d
 - No authentication. Service-to-service protection is network policy only; staff access is the VPN only.
   `reviewer` in a decision is free text. Mutual TLS or signed tokens and a staff login are later work.
 - A submission has no idempotency key: a caller that retries a submit may create two applications.
-- No CI workflow for build, tests, image scan or SBOM yet; only the repository security check runs.
+- The image build, scan and push workflow is new and has not run yet; no SBOM and no chart policy check in CI yet.

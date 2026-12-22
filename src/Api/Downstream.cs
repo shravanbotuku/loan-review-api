@@ -23,6 +23,10 @@ public interface IAuditSink
 {
     // True only when audit accepted the event.
     Task<bool> RecordAsync(AuditEvent audit, CancellationToken ct);
+
+    // The events of one application, in the order audit stored them, for the staff detail page.
+    // Null means "could not be read" (service down, bad answer); an empty list means "none yet".
+    Task<IReadOnlyList<AuditEvent>?> ListAsync(Guid applicationId, CancellationToken ct);
 }
 
 // ---- One HTTP client for both calls: short timeout, a few retries, request id passed on ----
@@ -39,7 +43,15 @@ public sealed class DownstreamClient(
     // Returns the last response, or null if no try got an answer at all (timeout, connection refused).
     // A 5xx answer is retried; a 4xx answer is not (repeating a bad request does not fix it).
     // The caller disposes the response.
-    public async Task<HttpResponseMessage?> PostJsonAsync(string path, object body, bool idempotent, CancellationToken ct)
+    public Task<HttpResponseMessage?> PostJsonAsync(string path, object body, bool idempotent, CancellationToken ct) =>
+        SendAsync(HttpMethod.Post, path, body, idempotent, ct);
+
+    // Same rules for a GET (no body). A GET never changes anything, so retrying is always safe;
+    // the caller still chooses, because a page that is waiting for the answer should not wait for retries.
+    public Task<HttpResponseMessage?> GetAsync(string path, bool idempotent, CancellationToken ct) =>
+        SendAsync(HttpMethod.Get, path, null, idempotent, ct);
+
+    private async Task<HttpResponseMessage?> SendAsync(HttpMethod method, string path, object? body, bool idempotent, CancellationToken ct)
     {
         var requestId = context.HttpContext?.Items["RequestId"] as string;
         var tries = idempotent ? 1 + MaxRetries : 1; // a call that is not safe to repeat gets one try
@@ -50,7 +62,8 @@ public sealed class DownstreamClient(
             string outcome;
             try
             {
-                using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(body) };
+                using var request = new HttpRequestMessage(method, path);
+                if (body is not null) request.Content = JsonContent.Create(body);
                 if (requestId is not null) request.Headers.Add("X-Request-Id", requestId);
                 response = await http.SendAsync(request, ct); // http.Timeout limits each try
                 outcome = (int)response.StatusCode >= 500 ? "server_error" : "answered";
@@ -100,6 +113,21 @@ public sealed class HttpAuditSink(DownstreamClient client) : IAuditSink
         using var response = await client.PostJsonAsync("/v1/events", audit, idempotent: true, ct);
         return response is not null && response.IsSuccessStatusCode;
     }
+
+    public async Task<IReadOnlyList<AuditEvent>?> ListAsync(Guid applicationId, CancellationToken ct)
+    {
+        // One try only (idempotent: false): the staff page is waiting, and a reload is the retry.
+        using var response = await client.GetAsync($"/v1/events?applicationId={applicationId}", idempotent: false, ct);
+        if (response is null || !response.IsSuccessStatusCode) return null;
+        try
+        {
+            return await response.Content.ReadFromJsonAsync<List<AuditEvent>>(ct);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
+    }
 }
 
 // ---- Stand-ins for phase 1, when decision-engine or audit are not running ----
@@ -118,4 +146,8 @@ public sealed class StubAuditSink(ILogger<StubAuditSink> log) : IAuditSink
         log.LogInformation("audit stub: {Action} {ApplicationId}", audit.Action, audit.ApplicationId);
         return Task.FromResult(true);
     }
+
+    // The stand-in keeps nothing, so there is never a trail to show.
+    public Task<IReadOnlyList<AuditEvent>?> ListAsync(Guid applicationId, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<AuditEvent>?>(Array.Empty<AuditEvent>());
 }

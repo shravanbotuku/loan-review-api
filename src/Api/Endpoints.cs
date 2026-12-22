@@ -78,37 +78,23 @@ public static class Endpoints
                 : Results.Ok(application);
         });
 
-        // Approve or reject, with a reason.
+        // Approve or reject, with a reason. The rules live in Decisions.DecideAsync (the staff pages use it too).
         app.MapPost("/v1/applications/{id:guid}/decision", async Task<IResult> (
             Guid id, DecisionRequest? body, ApplicationStore store, IAuditSink audit,
             Metrics metrics, ILogger<Program> log) =>
         {
-            var error = Validation.CheckDecision(body);
-            if (error is not null) return Results.BadRequest(new ErrorResponse(error));
-
-            var now = DateTimeOffset.UtcNow;
-            var result = store.TryDecide(id, body!.Decision!, body.Reason!.Trim(), body.Reviewer!.Trim(), now, out var before);
-            if (result == ApplicationStore.DecideResult.NotFound)
-                return Results.NotFound(new ErrorResponse("application not found"));
-            if (result == ApplicationStore.DecideResult.AlreadyDecided)
-                return Results.Conflict(new ErrorResponse("application was already decided"));
-
-            // The decision stands only if audit has recorded who decided what. Otherwise undo it.
-            // CancellationToken.None: if the client hangs up now, we still finish the audit call
-            // (it is limited by its own timeouts), so a decision is never left half done.
-            var recorded = await audit.RecordAsync(
-                new AuditEvent(Guid.NewGuid(), body.Reviewer.Trim(), body.Decision!, id, now, body.Reason.Trim()),
-                CancellationToken.None);
-            if (!recorded)
+            var outcome = await Decisions.DecideAsync(id, body, store, audit, metrics, log);
+            return outcome.Kind switch
             {
-                store.Restore(before!);
-                log.LogError("decision for {ApplicationId} undone: audit did not record it", id);
-                return Results.Json(new ErrorResponse("decision not saved: audit service unavailable, try again"), statusCode: 503);
-            }
-
-            metrics.Add("decisions_total", 1, ("decision", body.Decision!));
-            log.LogInformation("application {ApplicationId} {Decision}", id, body.Decision);
-            return Results.Ok(store.Get(id));
+                DecisionKind.Saved => Results.Ok(store.Get(id)),
+                DecisionKind.Invalid => Results.BadRequest(new ErrorResponse(outcome.Error!)),
+                DecisionKind.NotFound => Results.NotFound(new ErrorResponse(outcome.Error!)),
+                DecisionKind.AlreadyDecided => Results.Conflict(new ErrorResponse(outcome.Error!)),
+                _ => Results.Json(new ErrorResponse(outcome.Error!), statusCode: 503), // audit unavailable
+            };
         });
+
+        // ---- The staff web pages (same port, same staff-only exposure) ----
+        StaffUi.Map(app);
     }
 }

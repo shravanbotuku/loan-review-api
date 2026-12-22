@@ -32,3 +32,8 @@ obj/
 TestResults/
 *.user
 *.log
+
+# CI scratch files
+scan/
+build-metadata.json
+describe-error.txt

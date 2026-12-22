@@ -87,6 +87,24 @@ app.Use(async (context, next) =>
     }
 });
 
+// ---- Paths that are not for people: refused when the request came through the load balancer ----
+// The ingress already answers /internal and /metrics with 404, but its path match is case sensitive and our
+// routing is not, so /Internal/... would get through it. The load balancer always adds X-Forwarded-For;
+// loan-portal and Prometheus call the pods directly and do not send it.
+app.Use(async (context, next) =>
+{
+    var path = context.Request.Path;
+    var notForPeople = path.StartsWithSegments("/internal", StringComparison.OrdinalIgnoreCase)
+        || path.StartsWithSegments("/metrics", StringComparison.OrdinalIgnoreCase);
+    if (notForPeople && context.Request.Headers.ContainsKey("X-Forwarded-For"))
+    {
+        context.Response.StatusCode = 404;
+        await context.Response.WriteAsJsonAsync(new ErrorResponse("not found"));
+        return;
+    }
+    await next();
+});
+
 Endpoints.Map(app);
 app.Run();
 

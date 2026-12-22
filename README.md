@@ -24,6 +24,9 @@ Part of a synthetic lending example on a multi-team EKS platform. Related repos:
 
 The full contract is [openapi.yaml](openapi.yaml). `/internal/...` is never routed by the staff ingress
 (the load balancer answers 404 itself); only loan-portal's two API services may reach it, by network policy.
+The load balancer's path match is case sensitive but the service's routing is not, so the service also answers `404` to any
+`/internal` or `/metrics` request, in any letter case, that carries `X-Forwarded-For` (the load balancer always adds it;
+in-cluster callers and Prometheus do not).
 
 It calls two services in its own namespace:
 

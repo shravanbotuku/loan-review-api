@@ -3,7 +3,7 @@
 > Work in progress. Phase 1: runs offline with data in memory. Nothing here is a measured result,
 > and the container image has not been built yet (no Docker on the author's machine so far).
 
-Staff review API of the synthetic loan-review application (.NET 10, ASP.NET Core minimal API). The only
+Staff review API and web console of the synthetic loan-review application (.NET 10, ASP.NET Core minimal API). The only
 service of the application with an ingress (staff, over the VPN). All data is synthetic.
 
 Part of a synthetic lending example on a multi-team EKS platform. Related repos:
@@ -18,6 +18,8 @@ Part of a synthetic lending example on a multi-team EKS platform. Related repos:
 | `GET /v1/applications[?status=]` | staff | The review queue, oldest first (default: waiting for a decision) |
 | `GET /v1/applications/{id}` | staff | One application |
 | `POST /v1/applications/{id}/decision` | staff | Approve or reject, with a reason |
+| `GET /staff`, `GET /staff/applications/{id}`, `POST /staff/applications/{id}/decision` | staff, in a browser | The review console (see below) |
+| `GET /` | staff | Redirects to `/staff` |
 | `/healthz`, `/readyz`, `/metrics` | Kubernetes, Prometheus | Liveness, readiness, Prometheus text |
 
 The full contract is [openapi.yaml](openapi.yaml). `/internal/...` is never routed by the staff ingress
@@ -33,6 +35,29 @@ It calls two services in its own namespace:
 Every outbound call has a 2 second timeout per try and at most 2 retries (timeouts, no answer, 5xx).
 Both calls are safe to repeat: scoring is a pure calculation, and audit stores each `eventId` once.
 `/readyz` never calls another service, so a service being down does not take the queue out of rotation.
+
+## Staff console (web UI)
+
+Open `/staff` (or just `/`) in a browser on the same port as the API. The console is called "Fernbrook Lending, Staff console"
+(a made-up lender name; the customer site in `loan-portal-web` uses the same one).
+
+- **Queue** (`/staff`): a table of applications with a status filter (Submitted, Approved, Rejected), showing submitted time,
+  applicant, amount in dollars, term, purpose, score and recommendation from decision-engine. An empty queue shows a message.
+  Decided lists also show who decided and when. On phones and tablets each row becomes a card.
+- **Detail** (`/staff/applications/{id}`): all fields, score and recommendation, status, and for a decided application the reason,
+  who decided and when. The **audit trail** is read from the audit service (`GET /v1/events?applicationId=`); if audit does not
+  answer, the page says so instead of failing.
+- **Decision form**: reviewer name (free text, at most 64 characters) and a reason (required, at most 500 characters), then
+  **Approve** or **Reject**. It uses the same code as `POST /v1/applications/{id}/decision`, so a decision is only kept if audit
+  recorded it. The page shows a success message, a **409** page when someone decided first (it says who), and a **503** page when audit
+  is down (nothing was changed, and what you typed stays in the form). Field errors are shown next to the field.
+
+How it is built, in short: the pages are plain server-rendered HTML written in `src/Api/StaffUi.cs`, with **no JavaScript** (the form is a normal
+HTML form) and one stylesheet, `src/Api/Ui/staff.css`, compiled into the program as an embedded resource, so the container needs no extra
+files and writes nothing at run time. Every piece of text from outside (names, purposes, reasons, audit events) is HTML-escaped. The
+pages send a strict Content-Security-Policy (`default-src none; style-src self; form-action self; ...`) plus `nosniff`, no framing, no
+referrer and no caching; the form refuses posts that a browser marks as coming from another site. Light and dark themes follow the browser setting.
+The UI is not under `/internal/`, so the staff ingress can route it, and the JSON API, probes and `openapi.yaml` are unchanged.
 
 ## Run it locally
 
@@ -55,10 +80,13 @@ curl -s -X POST localhost:8080/v1/applications/<id>/decision -H 'content-type: a
   -d '{"decision":"approved","reason":"income verified","reviewer":"reviewer-1"}'
 ```
 
+Then open <http://localhost:8080/staff> in a browser to review and decide in the console.
+
 ## Layout
 
 - `src/Api`: the service (`Program.cs` wiring and request middleware, `Endpoints.cs`, `Downstream.cs` calls out,
-  `ApplicationStore.cs` in-memory data, `Metrics.cs`, `Validation.cs`, `Models.cs`).
+  `ApplicationStore.cs` in-memory data, `Decisions.cs` the approve/reject rules, `StaffUi.cs` the staff pages, `Ui/staff.css`,
+  `Metrics.cs`, `Validation.cs`, `Models.cs`).
 - `tests/Api.Tests`: unit and in-memory endpoint tests.
 - `Dockerfile`: multi-stage, base images pinned by digest, chiseled runtime (no shell), user 10001, port 8080,
   works with a read-only root filesystem. Multi-arch (amd64, arm64) by cross-publishing.
@@ -75,6 +103,9 @@ duration sums per route, outbound call outcomes, and counts of submissions and d
 
 - Data is in memory: lost on restart, and each pod has its own copy (with two or more pods, a status can differ
   between pods). PostgreSQL arrives in phase 2.
+- **The staff console has no login.** Anyone who can reach this service can approve or reject; the only gate is the internal load
+  balancer, reachable over the Client VPN. (The page footer says the same.) Because of that, the form only checks that a post comes
+  from the console itself, not who the person is.
 - No authentication. Service-to-service protection is network policy only; staff access is the VPN only.
   `reviewer` in a decision is free text. Mutual TLS or signed tokens and a staff login are later work.
 - A submission has no idempotency key: a caller that retries a submit may create two applications.

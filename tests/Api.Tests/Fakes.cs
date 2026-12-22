@@ -15,12 +15,15 @@ public sealed class FakeScorer : IScorer
 public sealed class FakeAudit : IAuditSink
 {
     public bool Succeeds { get; set; } = true;
+    public bool ListFails { get; set; } // reading the trail fails (audit unreachable)
     public List<AuditEvent> Events { get; } = new();
     public Task<bool> RecordAsync(AuditEvent audit, CancellationToken ct)
     {
         if (Succeeds) Events.Add(audit);
         return Task.FromResult(Succeeds);
     }
+    public Task<IReadOnlyList<AuditEvent>?> ListAsync(Guid applicationId, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<AuditEvent>?>(ListFails ? null : Events.Where(e => e.ApplicationId == applicationId).ToList());
 }
 
 // The real app, started in memory, with the fakes plugged in.
@@ -39,7 +42,8 @@ public sealed class TestApp : IDisposable
                 s.AddSingleton<IScorer>(Scorer);
                 s.AddSingleton<IAuditSink>(Audit);
             }));
-        Client = _factory.CreateClient();
+        // No automatic redirects: the tests look at the redirect after a decision themselves.
+        Client = _factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
     }
 
     public void Dispose()

@@ -11,4 +11,9 @@
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
 
+  <ItemGroup>
+    <!-- The staff pages stylesheet is compiled into the program: nothing extra to copy into the image. -->
+    <EmbeddedResource Include="Ui\staff.css" LogicalName="staff.css" />
+  </ItemGroup>
+
 </Project>

@@ -18,6 +18,7 @@ RUN dotnet publish src/Api -c Release --os linux -a "$TARGETARCH" --no-restore -
 FROM mcr.microsoft.com/dotnet/aspnet:10.0-noble-chiseled@sha256:b0d2fb5222beaf8dd6501192a8cafbef42a04fcfcc72602ecd4c4e756aacc2fb
 WORKDIR /app
 COPY --from=build /app ./
+# The staff console stylesheet is embedded in the program (src/Api/Ui/staff.css), so there are no static files to copy.
 # 8080: the port the chart's Service and probes expect. Diagnostics off: it would open a socket file in /tmp for no gain here.
 ENV ASPNETCORE_HTTP_PORTS=8080 \
     DOTNET_EnableDiagnostics=0

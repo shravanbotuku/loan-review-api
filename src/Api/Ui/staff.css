@@ -1,0 +1,164 @@
+/* Staff console styles. One file, no framework, system fonts, nothing loaded from elsewhere.
+   Colours are variables; the dark set replaces them when the browser asks for a dark theme. */
+
+:root {
+  --bg: #f4f6f9;
+  --surface: #ffffff;
+  --text: #1a2330;
+  --muted: #4d5b6c;
+  --border: #cdd5df;
+  --link: #14509a;
+  --brand: #12315c;
+  --brand-text: #ffffff;
+  --tab-on: #12315c;
+  --focus: #b45309;
+  --good-bg: #dcf3e4;  --good-text: #0f5130;
+  --bad-bg: #fbe0e0;   --bad-text: #8a1c1c;
+  --warn-bg: #fdf0cc;  --warn-text: #6b4a00;
+  --approve: #176639;  --reject: #a02222;
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #10151c;
+    --surface: #19212b;
+    --text: #e8edf3;
+    --muted: #a9b5c4;
+    --border: #3a4656;
+    --link: #8fbcf5;
+    --brand: #0b1018;
+    --brand-text: #e8edf3;
+    --tab-on: #2b4f80;
+    --focus: #f5b14c;
+    --good-bg: #123b27;  --good-text: #aee8c6;
+    --bad-bg: #4a1b1b;   --bad-text: #f5bcbc;
+    --warn-bg: #46360c;  --warn-text: #f3d98f;
+    --approve: #2d8a57;  --reject: #c0392b;
+  }
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 1rem/1.5 var(--font);
+}
+
+a { color: var(--link); }
+
+/* A visible focus ring for keyboard users, on everything that can be focused. */
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+.wrap { max-width: 76rem; margin: 0 auto; padding: 0 1rem; }
+
+.skip { position: absolute; left: -999px; top: 0; background: var(--surface); color: var(--text); padding: .5rem 1rem; z-index: 10; }
+.skip:focus { left: 0; }
+
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* ---- Header and footer ---- */
+.site-header { background: var(--brand); color: var(--brand-text); }
+.bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1.5rem; padding-top: .75rem; padding-bottom: .75rem; }
+.site-header a { color: var(--brand-text); text-decoration: none; }
+.site-header .brand { font-weight: 700; font-size: 1.15rem; }
+.site-header .brand span { font-weight: 400; opacity: .85; }
+.site-header nav a { padding: .25rem 0; border-bottom: 2px solid transparent; }
+.site-header nav a[aria-current="page"] { border-bottom-color: currentColor; }
+.site-header a:hover { text-decoration: underline; }
+
+/* main.wrap, not main: it must win over the padding that .wrap sets. */
+main.wrap { padding-top: 1.5rem; padding-bottom: 2rem; min-height: 60vh; }
+
+.site-footer { border-top: 1px solid var(--border); color: var(--muted); font-size: .9rem; padding: 1rem 0 2rem; }
+.site-footer p { margin: .25rem 0; }
+
+/* ---- Text ---- */
+h1 { font-size: 1.6rem; line-height: 1.25; margin: .5rem 0 1rem; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; overflow-wrap: anywhere; }
+h2 { font-size: 1.15rem; margin: 0 0 .75rem; }
+.muted { color: var(--muted); }
+.mono { font-family: var(--mono); font-size: .9rem; }
+.wrap-text { overflow-wrap: anywhere; white-space: pre-wrap; }
+
+/* ---- Status filter (tabs made of plain links) ---- */
+.filter { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: 1rem; }
+.filter a { padding: .4rem .9rem; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); text-decoration: none; color: var(--text); }
+.filter a:hover { border-color: var(--link); }
+.filter a[aria-current="page"] { background: var(--tab-on); color: #fff; border-color: var(--tab-on); font-weight: 600; }
+
+/* ---- Badges: always carry text, never colour alone ---- */
+.badge { display: inline-block; white-space: nowrap; padding: .1rem .6rem; border-radius: 999px; font-size: .85rem; font-weight: 600; border: 1px solid var(--border); background: var(--surface); }
+.b-good { background: var(--good-bg); color: var(--good-text); border-color: transparent; }
+.b-bad  { background: var(--bad-bg);  color: var(--bad-text);  border-color: transparent; }
+.b-warn { background: var(--warn-bg); color: var(--warn-text); border-color: transparent; }
+
+/* ---- Tables ---- */
+table { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
+th, td { text-align: left; padding: .6rem .75rem; border-bottom: 1px solid var(--border); vertical-align: top; }
+th { font-size: .85rem; color: var(--muted); font-weight: 600; }
+tbody tr:last-child td { border-bottom: 0; }
+.num { text-align: right; white-space: nowrap; }
+time { white-space: nowrap; }
+/* Long names, emails and other free text may break anywhere, but keep a readable column width. */
+td[data-label="Applicant"], td[data-label="Purpose"], td[data-label="Reason"],
+td[data-label="Who"], td[data-label="Decided"] { overflow-wrap: anywhere; min-width: 9rem; }
+
+.empty { background: var(--surface); border: 1px dashed var(--border); border-radius: 6px; padding: 2rem 1rem; text-align: center; }
+.empty p { margin: .25rem 0; }
+
+/* ---- Detail page ---- */
+.grid { display: grid; align-items: start; grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); gap: 1rem; margin-bottom: 1rem; }
+section { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 1rem; margin-bottom: 1rem; }
+.grid section { margin-bottom: 0; }
+dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: .4rem 1rem; }
+dt { color: var(--muted); }
+dd { margin: 0; overflow-wrap: anywhere; }
+
+/* ---- Messages ---- */
+.notice { border-left: 6px solid; border-radius: 4px; padding: .5rem 1rem; margin: 0 0 1rem; }
+.notice p { margin: .25rem 0; }
+.notice ul { margin: .25rem 0; padding-left: 1.25rem; }
+.notice.ok { background: var(--good-bg); color: var(--good-text); border-color: var(--good-text); }
+.notice.error { background: var(--bad-bg); color: var(--bad-text); border-color: var(--bad-text); }
+.notice a { color: inherit; }
+
+/* ---- Form ---- */
+.field { margin-bottom: 1rem; }
+label { display: block; font-weight: 600; margin-bottom: .15rem; }
+.hint { color: var(--muted); font-size: .9rem; margin: 0 0 .35rem; }
+.field-error { color: var(--bad-text); font-weight: 600; margin: 0 0 .35rem; }
+input, textarea { width: 100%; max-width: 40rem; font: inherit; color: var(--text); background: var(--bg); border: 2px solid var(--border); border-radius: 4px; padding: .5rem .6rem; }
+textarea { resize: vertical; }
+input[aria-invalid="true"], textarea[aria-invalid="true"] { border-color: var(--bad-text); }
+.buttons { display: flex; flex-wrap: wrap; gap: .75rem; margin-bottom: .5rem; }
+.btn { font: inherit; font-weight: 600; color: #fff; border: 0; border-radius: 4px; padding: .6rem 1.5rem; min-height: 2.75rem; cursor: pointer; }
+.btn-approve { background: var(--approve); }
+.btn-reject { background: var(--reject); }
+.btn:hover { filter: brightness(1.12); }
+
+/* ---- Phones and tablets: the table is too wide, so each row becomes a card, with the column name in front of each value ---- */
+@media (max-width: 72rem) {
+  table, thead, tr, td { display: block; }
+  thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  table { border: 0; background: transparent; }
+  /* As many cards side by side as fit: one on a phone, two or more on a tablet. */
+  tbody { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr)); gap: .75rem; }
+  tr { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: .25rem 0; }
+  td, tbody tr:last-child td { border: 0; display: grid; grid-template-columns: 7rem 1fr; column-gap: .5rem; padding: .3rem .75rem; }
+  td::before { content: attr(data-label); color: var(--muted); font-size: .85rem; }
+  tbody td[data-label] { min-width: 0; } /* the column width above is for the table only */
+  time { white-space: normal; }
+  td > * { grid-column: 2; justify-self: start; } /* values stay in the second column, badges keep their size */
+  td > br { display: none; }
+  .num { text-align: left; }
+}
+
+/* ---- Phones only ---- */
+@media (max-width: 40rem) {
+  dl { grid-template-columns: 1fr; gap: 0; }
+  dd { margin-bottom: .5rem; }
+  .btn { flex: 1 1 100%; }
+}

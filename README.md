@@ -1,7 +1,7 @@
 # loan-review-api
 
 > Work in progress. Data is kept in memory, or in PostgreSQL when `DATABASE_HOST` is set. The PostgreSQL code has been
-> tested against a PostgreSQL 18 container only; it has not yet run against the real RDS database. Nothing here is a measured result.
+> tested against a PostgreSQL 18 container only; it has not yet run against the real RDS database. Nothing has been deployed to a cluster, and nothing here is a measured result.
 
 Staff review API and web console of the synthetic loan-review application (.NET 10, ASP.NET Core minimal API). The only
 service of the application with an ingress (staff, over the VPN). All data is synthetic.
@@ -180,7 +180,7 @@ The workflow is [.github/workflows/ci.yml](.github/workflows/ci.yml); the shared
 - **Pull request** (job `ci`): tests (`dotnet test`, run inside the .NET SDK image named in the `Dockerfile`, on a throw-away copy of the repo, against a PostgreSQL 18 container that the script starts and removes; the script fails if any test was skipped), then the image is built for `linux/amd64` and `linux/arm64` and each is scanned with Trivy; any HIGH or CRITICAL finding that has a fix available fails the job (findings with no fix yet are ignored). Nothing is pushed and the job never logs in to AWS.
 - **Main** (job `release`, on push or a manual run): the same checks, then a login to AWS with GitHub OIDC (no stored keys), and a push of one multi-platform image to the ECR repository `loan-review-api` in us-east-1. If the tag already exists in ECR the job stops without pushing. The job summary shows the digest of the pushed image index.
 - **Tag**: `git-<full commit sha>`, one per commit and nothing else (no `latest`). Tags are immutable in ECR.
-- **Not done yet**: image signing, an SBOM, and writing the digest into the deploy repository. The workflow has not run yet, so none of the above has been tried in CI.
+- **Not done yet**: image signing, an SBOM, and writing the digest into the deploy repository. The workflow has run on `main` and pushed an image to ECR; nothing has been deployed to a cluster.
 
 ## Known limits
 
@@ -198,4 +198,4 @@ The workflow is [.github/workflows/ci.yml](.github/workflows/ci.yml); the shared
 - No authentication. Service-to-service protection is network policy only; staff access is the VPN only.
   `reviewer` in a decision is free text. Mutual TLS or signed tokens and a staff login are later work.
 - A submission has no idempotency key: a caller that retries a submit may create two applications.
-- The image build, scan and push workflow is new and has not run yet; no SBOM and no chart policy check in CI yet.
+- No SBOM and no chart policy check in CI yet.

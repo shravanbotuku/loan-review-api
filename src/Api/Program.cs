@@ -23,8 +23,22 @@ builder.WebHost.ConfigureKestrel(o =>
 
 // ---- Services ----
 builder.Services.AddSingleton<Metrics>();
-builder.Services.AddSingleton<ApplicationStore>();
 builder.Services.AddHttpContextAccessor();
+
+// Where applications are kept: PostgreSQL when DATABASE_HOST is set, otherwise in memory (a laptop, or the
+// first rebuild before the database exists). Which one is used is never decided by a failure: if the database
+// is set but not reachable, the pod stays not ready and keeps trying; it does not fall back to memory.
+if (string.IsNullOrWhiteSpace(builder.Configuration["DATABASE_HOST"]))
+{
+    builder.Services.AddSingleton<IApplicationStore, MemoryApplicationStore>();
+}
+else
+{
+    var database = DatabaseSettings.FromConfiguration(builder.Configuration);
+    builder.Services.AddSingleton(_ => database.CreateDataSource());
+    builder.Services.AddSingleton<IApplicationStore, PostgresApplicationStore>();
+}
+builder.Services.AddHostedService<TablesInitializer>(); // does nothing for the in-memory store
 
 // URLs of the two services this API calls. In the cluster the deployment sets them (the values in the loan-review-deploy repository).
 // Empty means "use the built-in stand-in", so the API also runs alone on a laptop.

@@ -1,9 +1,34 @@
 namespace LoanReview.Api;
 
-// Phase 1: applications live in memory and are lost when the pod restarts.
-// Phase 2 replaces this class with PostgreSQL tables (applications, decisions).
+// Done: decided and audited. NotRecorded: audit did not record it, so nothing was saved.
+// Busy: another decision for the same application did not finish in time.
+public enum DecideResult { Done, NotFound, AlreadyDecided, NotRecorded, Busy }
+
+// Where applications and decisions are kept. Two implementations: in memory (below) and PostgreSQL
+// (PostgresApplicationStore). Program.cs picks one: PostgreSQL when DATABASE_HOST is set.
+// Every method is async because the PostgreSQL one waits for the network.
+public interface IApplicationStore
+{
+    Task<bool> TryAddAsync(Application app, CancellationToken ct);
+    Task<Application?> GetAsync(Guid id, CancellationToken ct);
+
+    // The queue: oldest first, so staff work through it in order.
+    Task<List<Application>> ListAsync(string status, CancellationToken ct);
+
+    // Records a decision, but only if the application is still "submitted". Two reviewers cannot both decide.
+    // The decision must be audited or it does not stand: the store calls record (which writes the audit event) while the
+    // decision is still undoable, keeps the decision only if record answers true, and otherwise (false, an error, a crash)
+    // leaves the application as it was.
+    Task<DecideResult> TryDecideAsync(Guid id, string status, string reason, string reviewer, DateTimeOffset at,
+        Func<Task<bool>> record, CancellationToken ct);
+
+    // Used by /readyz. True when the store can serve requests now.
+    Task<bool> IsReadyAsync(CancellationToken ct);
+}
+
+// Applications live in memory and are lost when the pod restarts (used when DATABASE_HOST is not set).
 // One lock guards everything; the work inside it is tiny, so it is never a bottleneck here.
-public sealed class ApplicationStore
+public sealed class MemoryApplicationStore : IApplicationStore
 {
     // Stops the in-memory queue from growing without limit.
     public const int MaxApplications = 10_000;
@@ -11,48 +36,49 @@ public sealed class ApplicationStore
     private readonly object _lock = new();
     private readonly Dictionary<Guid, Application> _items = new();
 
-    public bool TryAdd(Application app)
+    public Task<bool> TryAddAsync(Application app, CancellationToken ct)
     {
         lock (_lock)
         {
-            if (_items.Count >= MaxApplications) return false;
+            if (_items.Count >= MaxApplications) return Task.FromResult(false);
             _items[app.Id] = app;
-            return true;
+            return Task.FromResult(true);
         }
     }
 
-    public Application? Get(Guid id)
+    public Task<Application?> GetAsync(Guid id, CancellationToken ct)
     {
-        lock (_lock) return _items.GetValueOrDefault(id);
+        lock (_lock) return Task.FromResult(_items.GetValueOrDefault(id));
     }
 
-    // The queue: oldest first, so staff work through it in order.
-    public List<Application> List(string status)
+    public Task<List<Application>> ListAsync(string status, CancellationToken ct)
     {
         lock (_lock)
-            return _items.Values.Where(a => a.Status == status).OrderBy(a => a.SubmittedAt).ToList();
+            return Task.FromResult(_items.Values.Where(a => a.Status == status).OrderBy(a => a.SubmittedAt).ToList());
     }
 
-    public enum DecideResult { Done, NotFound, AlreadyDecided }
-
-    // Records a decision, but only if the application is still "submitted".
-    // The check and the change happen under one lock, so two reviewers cannot both decide.
-    public DecideResult TryDecide(Guid id, string status, string reason, string reviewer, DateTimeOffset at, out Application? before)
+    // The check and the change happen under one lock. The audit call is made after the lock is released (never wait for
+    // the network while holding it); if audit did not record the decision, it is put back as it was.
+    public async Task<DecideResult> TryDecideAsync(Guid id, string status, string reason, string reviewer, DateTimeOffset at,
+        Func<Task<bool>> record, CancellationToken ct)
     {
+        Application? before;
         lock (_lock)
         {
             before = _items.GetValueOrDefault(id);
             if (before is null) return DecideResult.NotFound;
             if (before.Status != Statuses.Submitted) return DecideResult.AlreadyDecided;
             _items[id] = before with { Status = status, Reason = reason, DecidedBy = reviewer, DecidedAt = at };
-            return DecideResult.Done;
         }
+
+        bool recorded;
+        try { recorded = await record(); }
+        catch { recorded = false; }
+        if (recorded) return DecideResult.Done;
+
+        lock (_lock) _items[id] = before;
+        return DecideResult.NotRecorded;
     }
 
-    // Puts an application back as it was before TryDecide. Used when the audit record could not be written:
-    // a decision without an audit record must not stand.
-    public void Restore(Application before)
-    {
-        lock (_lock) _items[before.Id] = before;
-    }
+    public Task<bool> IsReadyAsync(CancellationToken ct) => Task.FromResult(true);
 }

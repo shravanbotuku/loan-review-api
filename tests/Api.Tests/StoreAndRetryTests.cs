@@ -8,19 +8,19 @@ namespace Api.Tests;
 public class StoreTests
 {
     [Fact]
-    public void An_application_can_only_be_decided_once()
+    public async Task An_application_can_only_be_decided_once()
     {
-        var store = new ApplicationStore();
+        var store = new MemoryApplicationStore();
         var app = new Application(Guid.NewGuid(), new Applicant("A", "a@example.com"), 100, 12, "car",
             Statuses.Submitted, DateTimeOffset.UtcNow, null, null, null, null, null);
-        store.TryAdd(app);
+        await store.TryAddAsync(app, default);
 
-        var first = store.TryDecide(app.Id, Statuses.Approved, "ok", "reviewer-1", DateTimeOffset.UtcNow, out _);
-        var second = store.TryDecide(app.Id, Statuses.Rejected, "changed my mind", "reviewer-2", DateTimeOffset.UtcNow, out _);
+        var first = (await store.TryDecideAsync(app.Id, Statuses.Approved, "ok", "reviewer-1", DateTimeOffset.UtcNow, () => Task.FromResult(true), default));
+        var second = (await store.TryDecideAsync(app.Id, Statuses.Rejected, "changed my mind", "reviewer-2", DateTimeOffset.UtcNow, () => Task.FromResult(true), default));
 
-        Assert.Equal(ApplicationStore.DecideResult.Done, first);
-        Assert.Equal(ApplicationStore.DecideResult.AlreadyDecided, second);
-        Assert.Equal(Statuses.Approved, store.Get(app.Id)!.Status);
+        Assert.Equal(DecideResult.Done, first);
+        Assert.Equal(DecideResult.AlreadyDecided, second);
+        Assert.Equal(Statuses.Approved, (await store.GetAsync(app.Id, default))!.Status);
     }
 }
 

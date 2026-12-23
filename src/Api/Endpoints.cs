@@ -5,17 +5,20 @@ public static class Endpoints
     public static void Map(WebApplication app)
     {
         // ---- Probes and metrics ----
-        // Liveness: the process answers. Readiness: this service can serve. Neither calls decision-engine
-        // or audit, so one of them being down never takes the review queue out of service.
+        // Liveness: the process answers. It never looks at the database, because restarting the pod
+        // would not fix a database problem. Readiness: this service can serve, which includes its own
+        // database (always true for the in-memory store). Neither calls decision-engine or audit,
+        // so one of them being down never takes the review queue out of service.
         app.MapGet("/healthz", () => Results.Text("ok"));
-        app.MapGet("/readyz", () => Results.Text("ok"));
+        app.MapGet("/readyz", async (IApplicationStore store, CancellationToken ct) =>
+            await store.IsReadyAsync(ct) ? Results.Text("ok") : Results.Text("database not ready", statusCode: 503));
         app.MapGet("/metrics", (Metrics metrics) => Results.Text(metrics.Render(), "text/plain; version=0.0.4"));
 
         // ---- Between services: loan-portal calls these. The ingress never routes /internal. ----
 
         // Submit an application. 202 = accepted for review; a person decides later.
         app.MapPost("/internal/v1/applications", async Task<IResult> (
-            SubmitRequest? body, ApplicationStore store, IScorer scorer, IAuditSink audit,
+            SubmitRequest? body, IApplicationStore store, IScorer scorer, IAuditSink audit,
             Metrics metrics, ILogger<Program> log, CancellationToken ct) =>
         {
             var error = Validation.CheckSubmit(body);
@@ -34,7 +37,7 @@ public static class Endpoints
                 score?.Score, score?.Recommendation,
                 DecidedAt: null, Reason: null, DecidedBy: null);
 
-            if (!store.TryAdd(application))
+            if (!await store.TryAddAsync(application, ct))
                 return Results.Json(new ErrorResponse("review queue is full, try again later"), statusCode: 503);
 
             // Best effort: a missing "submitted" event is logged but does not fail the submission.
@@ -50,9 +53,9 @@ public static class Endpoints
         });
 
         // Status of one application, for status-api.
-        app.MapGet("/internal/v1/applications/{id:guid}/status", (Guid id, ApplicationStore store) =>
+        app.MapGet("/internal/v1/applications/{id:guid}/status", async Task<IResult> (Guid id, IApplicationStore store, CancellationToken ct) =>
         {
-            var application = store.Get(id);
+            var application = await store.GetAsync(id, ct);
             return application is null
                 ? Results.NotFound(new ErrorResponse("application not found"))
                 : Results.Ok(new StatusResponse(application.Id, application.Status, application.DecidedAt, application.Reason));
@@ -61,18 +64,18 @@ public static class Endpoints
         // ---- For staff (reached through the ingress, over the VPN) ----
 
         // The review queue. By default the applications waiting for a decision; ?status= shows the others.
-        app.MapGet("/v1/applications", (string? status, ApplicationStore store) =>
+        app.MapGet("/v1/applications", async Task<IResult> (string? status, IApplicationStore store, CancellationToken ct) =>
         {
             status ??= Statuses.Submitted;
             if (!Statuses.IsKnown(status))
                 return Results.BadRequest(new ErrorResponse("status must be submitted, approved or rejected"));
-            return Results.Ok(new { items = store.List(status) });
+            return Results.Ok(new { items = await store.ListAsync(status, ct) });
         });
 
         // One application, in full.
-        app.MapGet("/v1/applications/{id:guid}", (Guid id, ApplicationStore store) =>
+        app.MapGet("/v1/applications/{id:guid}", async Task<IResult> (Guid id, IApplicationStore store, CancellationToken ct) =>
         {
-            var application = store.Get(id);
+            var application = await store.GetAsync(id, ct);
             return application is null
                 ? Results.NotFound(new ErrorResponse("application not found"))
                 : Results.Ok(application);
@@ -80,13 +83,13 @@ public static class Endpoints
 
         // Approve or reject, with a reason. The rules live in Decisions.DecideAsync (the staff pages use it too).
         app.MapPost("/v1/applications/{id:guid}/decision", async Task<IResult> (
-            Guid id, DecisionRequest? body, ApplicationStore store, IAuditSink audit,
-            Metrics metrics, ILogger<Program> log) =>
+            Guid id, DecisionRequest? body, IApplicationStore store, IAuditSink audit,
+            Metrics metrics, ILogger<Program> log, CancellationToken ct) =>
         {
             var outcome = await Decisions.DecideAsync(id, body, store, audit, metrics, log);
             return outcome.Kind switch
             {
-                DecisionKind.Saved => Results.Ok(store.Get(id)),
+                DecisionKind.Saved => Results.Ok(await store.GetAsync(id, ct)),
                 DecisionKind.Invalid => Results.BadRequest(new ErrorResponse(outcome.Error!)),
                 DecisionKind.NotFound => Results.NotFound(new ErrorResponse(outcome.Error!)),
                 DecisionKind.AlreadyDecided => Results.Conflict(new ErrorResponse(outcome.Error!)),

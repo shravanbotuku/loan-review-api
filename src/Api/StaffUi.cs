@@ -44,18 +44,18 @@ public static class StaffUi
         });
 
         // ---- The queue ----
-        app.MapGet(PagePath, (string? status, ApplicationStore store) =>
+        app.MapGet(PagePath, async Task<IResult> (string? status, IApplicationStore store, CancellationToken ct) =>
         {
             // An unknown filter value falls back to the default instead of showing an error page.
             if (!Statuses.IsKnown(status)) status = Statuses.Submitted;
-            return Html(QueuePage(status!, store.List(status!)));
+            return Html(QueuePage(status!, await store.ListAsync(status!, ct)));
         });
 
         // ---- One application ----
         app.MapGet("/staff/applications/{id:guid}", async Task<IResult> (
-            Guid id, string? saved, ApplicationStore store, IAuditSink audit, CancellationToken ct) =>
+            Guid id, string? saved, IApplicationStore store, IAuditSink audit, CancellationToken ct) =>
         {
-            var application = store.Get(id);
+            var application = await store.GetAsync(id, ct);
             if (application is null) return NotFoundPage();
 
             // The success banner comes from the redirect after a decision. It is only shown when it matches
@@ -68,7 +68,7 @@ public static class StaffUi
 
         // ---- The decision form ----
         app.MapPost("/staff/applications/{id:guid}/decision", async Task<IResult> (
-            Guid id, HttpContext context, ApplicationStore store, IAuditSink audit,
+            Guid id, HttpContext context, IApplicationStore store, IAuditSink audit,
             Metrics metrics, ILogger<Program> log) =>
         {
             var ct = context.RequestAborted;
@@ -89,7 +89,7 @@ public static class StaffUi
             // Normalise first so a 500-character answer that fits the form is not refused here.
             var reason = posted["reason"].ToString().Replace("\r\n", "\n").Trim();
 
-            var application = store.Get(id);
+            var application = await store.GetAsync(id, ct);
             if (application is null) return NotFoundPage();
 
             // Field by field, so each error can be shown next to its field.
@@ -115,10 +115,16 @@ public static class StaffUi
                 case DecisionKind.AlreadyDecided:
                 {
                     // Someone else got there first. Show the page as it is now, with the decision that stands.
-                    var current = store.Get(id)!;
+                    var current = (await store.GetAsync(id, ct))!;
                     var who = current.DecidedBy is null ? "another reviewer" : E(current.DecidedBy);
                     var banner = new Banner(true, $"This application was already {current.Status} by {who}. Your decision was not saved.", Raw: true);
                     return Html(await DetailPage(current, audit, ct, banner, form: null), 409);
+                }
+
+                case DecisionKind.Busy:
+                {
+                    var banner = new Banner(true, "Another decision for this application is in progress. Nothing was changed. Try again in a moment.");
+                    return Html(await DetailPage(application, audit, ct, banner, new FormState(reviewer, reason, new())), 503);
                 }
 
                 case DecisionKind.AuditUnavailable:

@@ -1,6 +1,7 @@
 name: ci
 
-# Pull requests: test, build both images, scan. Nothing is pushed and there is no AWS login.
+# Pull requests: test (the script starts a PostgreSQL 18 container for the database tests), build both images, scan.
+# Nothing is pushed and there is no AWS login.
 # Main (push or manual run): the same checks, then push the image to ECR as git-<commit sha>.
 # The checks live in scripts/check.sh so both jobs run exactly the same thing.
 on:

@@ -26,7 +26,8 @@ public sealed class FakeAudit : IAuditSink
         Task.FromResult<IReadOnlyList<AuditEvent>?>(ListFails ? null : Events.Where(e => e.ApplicationId == applicationId).ToList());
 }
 
-// The real app, started in memory, with the fakes plugged in.
+// The real app, with the fakes plugged in. Data is in memory unless postgres is true; then the app
+// uses the PostgreSQL named by the DATABASE_* environment variables, as it would in the cluster.
 public sealed class TestApp : IDisposable
 {
     public FakeScorer Scorer { get; } = new();
@@ -34,13 +35,15 @@ public sealed class TestApp : IDisposable
     public HttpClient Client { get; }
     private readonly WebApplicationFactory<Program> _factory;
 
-    public TestApp()
+    public TestApp(bool postgres = false)
     {
         _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
             b.ConfigureTestServices(s =>
             {
                 s.AddSingleton<IScorer>(Scorer);
                 s.AddSingleton<IAuditSink>(Audit);
+                // Even when DATABASE_HOST is set in the environment (CI), the in-memory tests keep using memory.
+                if (!postgres) s.AddSingleton<IApplicationStore>(new MemoryApplicationStore());
             }));
         // No automatic redirects: the tests look at the redirect after a decision themselves.
         Client = _factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
